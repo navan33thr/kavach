@@ -95,6 +95,7 @@ export const LinkInspectorPage: React.FC = () => {
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && urlInput.trim() && runInspection(urlInput)}
+              aria-label="Suspicious URL to inspect"
               placeholder="Paste suspicious link (e.g. https://sbi-kyc-update.xyz/login)"
               className="w-full pl-10 pr-4 py-3 rounded-xl bg-kavach-bg/80 border border-kavach-border text-sm font-mono focus:outline-none focus:border-[#55D6BE]/60 transition"
             />
@@ -126,7 +127,7 @@ export const LinkInspectorPage: React.FC = () => {
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
+          <div role="alert" className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>

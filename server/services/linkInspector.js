@@ -1,4 +1,6 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { callGemini, isGeminiConfigured } from './geminiService.js';
 import { TtlCache } from './cache.js';
@@ -92,22 +94,58 @@ function isPrivateOrReservedIPv4(ip) {
 }
 
 /**
- * Checks whether an IPv4 or IPv6 address belongs to private, loopback, link-local, or reserved space.
+ * Checks whether an IPv4 or IPv6 address (including bracketed and IPv4-mapped forms)
+ * belongs to private, loopback, link-local, multicast, or reserved space.
  */
 export function isPrivateOrReservedIP(ip) {
-  const clean = ip.toLowerCase();
+  const clean = String(ip || '')
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0]
+    .toLowerCase();
+
+  if (!clean) return true;
+
   if (net.isIPv4(clean)) {
     return isPrivateOrReservedIPv4(clean);
   }
+
   if (net.isIPv6(clean)) {
-    if (clean === '::1' || clean === '::') return true;
-    if (clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) return true;
-    if (clean.startsWith('::ffff:')) {
-      const mapped = clean.slice(7);
-      if (net.isIPv4(mapped)) return isPrivateOrReservedIPv4(mapped);
+    if (
+      clean === '::1' ||
+      clean === '::' ||
+      clean === '0:0:0:0:0:0:0:1' ||
+      clean === '0:0:0:0:0:0:0:0'
+    ) {
+      return true;
     }
+    if (
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      /^fe[89ab]/.test(clean) ||
+      clean.startsWith('ff') ||
+      clean.startsWith('100::')
+    ) {
+      return true;
+    }
+
+    const v4MappedMatch = clean.match(/^(?:0+:0+:0+:0+:0+:ffff:|::ffff:)(.+)$/);
+    if (v4MappedMatch) {
+      const tail = v4MappedMatch[1];
+      if (net.isIPv4(tail)) return isPrivateOrReservedIPv4(tail);
+      const hexParts = tail.split(':');
+      if (hexParts.length === 2 && hexParts.every((p) => /^[0-9a-f]{1,4}$/.test(p))) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateOrReservedIPv4(dotted);
+      }
+      return true;
+    }
+
     return false;
   }
+
   return true;
 }
 
@@ -122,7 +160,6 @@ function normalizeLookalike(str) {
     .replace(/vv/g, 'w');
 }
 
-// Space-optimized O(min(m, n)) Levenshtein distance
 function levenshtein(a, b) {
   if (a.length < b.length) [a, b] = [b, a];
   const m = a.length;
@@ -142,34 +179,74 @@ function levenshtein(a, b) {
   return prev[n];
 }
 
-async function safeProbeHeaders(targetUrl) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
-  try {
-    const res = await fetch(targetUrl, {
+/**
+ * Probes HTTP HEAD using pinned validated DNS records to prevent DNS rebinding (TOCTOU)
+ * and without automatically following redirects.
+ */
+function safeProbeHeaders(parsedUrl, validatedRecords) {
+  return new Promise((resolve) => {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const client = isHttps ? https : http;
+    const bareHost = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+    const pinned = validatedRecords.map((r) => ({
+      address: r.address,
+      family: r.family || (net.isIPv4(r.address) ? 4 : 6),
+    }));
+
+    const options = {
+      protocol: parsedUrl.protocol,
+      hostname: bareHost,
+      port: parsedUrl.port ? Number(parsedUrl.port) : isHttps ? 443 : 80,
+      path: `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`,
       method: 'HEAD',
-      redirect: 'manual',
-      signal: controller.signal,
+      timeout: 4500,
       headers: {
+        Host: parsedUrl.host,
         'User-Agent': 'KAVACH-Link-Inspector/1.0 (+safe-header-check)',
       },
+      ...(isHttps ? { servername: net.isIP(bareHost) ? undefined : bareHost } : {}),
+      lookup: (_hostname, optsOrCb, maybeCb) => {
+        const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+        const wantAll = typeof optsOrCb === 'object' && optsOrCb?.all;
+        if (wantAll) {
+          cb(null, pinned);
+        } else {
+          cb(null, pinned[0].address, pinned[0].family);
+        }
+      },
+    };
+
+    const req = client.request(options, (res) => {
+      res.resume(); // discard any response body immediately
+      const status = res.statusCode || 0;
+      const locationHeader = res.headers.location;
+      const redirectLocation = Array.isArray(locationHeader)
+        ? locationHeader[0]
+        : locationHeader || null;
+
+      resolve({
+        probed: true,
+        statusCode: status,
+        hasRedirect: status >= 300 && status < 400,
+        redirectLocation,
+        serverHeader: res.headers.server || null,
+        contentType: res.headers['content-type'] || null,
+      });
     });
-    return {
-      probed: true,
-      statusCode: res.status,
-      hasRedirect: res.status >= 300 && res.status < 400,
-      redirectLocation: res.headers.get('location') || null,
-      serverHeader: res.headers.get('server') || null,
-      contentType: res.headers.get('content-type') || null,
-    };
-  } catch (err) {
-    return {
-      probed: false,
-      error: err.name === 'AbortError' ? 'Connection timed out (4.5s)' : err.message,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Connection timed out (4.5s)'));
+    });
+
+    req.on('error', (err) => {
+      resolve({
+        probed: false,
+        error: err.message,
+      });
+    });
+
+    req.end();
+  });
 }
 
 async function checkGoogleSafeBrowsing(urlToCheck) {
@@ -253,16 +330,24 @@ export async function inspectUrl(rawUrl) {
     );
   }
 
-  const cacheKey = parsed.toString();
+  const cacheKey = `${isGeminiConfigured() ? 'live' : 'det'}|${
+    process.env.GOOGLE_SAFE_BROWSING_KEY ? 'gsb' : 'nogsb'
+  }|${parsed.toString()}`;
   const cached = urlCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const hostname = parsed.hostname.toLowerCase();
-  const labels = hostname.split('.').filter(Boolean);
+  const rawHostname = parsed.hostname.toLowerCase();
+  const bareHostname = rawHostname.replace(/^\[|\]$/g, '');
+  const isIpHost = net.isIP(bareHostname) !== 0;
+  const labels = isIpHost ? [] : bareHostname.split('.').filter(Boolean);
   const tld = labels.length > 1 ? labels[labels.length - 1] : '';
-  const rootDomain = labels.length >= 2 ? `${labels[labels.length - 2]}.${tld}` : hostname;
+  const rootDomain = isIpHost
+    ? bareHostname
+    : labels.length >= 2
+    ? `${labels[labels.length - 2]}.${tld}`
+    : bareHostname;
   const subdomains = labels.length > 2 ? labels.slice(0, -2) : [];
 
   const anomalies = [];
@@ -279,7 +364,7 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  if (net.isIP(hostname)) {
+  if (isIpHost) {
     riskScore += 35;
     anomalies.push({
       type: 'Raw IP Address Hostname',
@@ -289,7 +374,7 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  if (hostname.includes('xn--')) {
+  if (bareHostname.includes('xn--')) {
     riskScore += 32;
     anomalies.push({
       type: 'Punycode / Homograph Domain',
@@ -326,10 +411,10 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  const normalizedHost = normalizeLookalike(hostname);
+  const normalizedHost = normalizeLookalike(bareHostname);
   for (const entry of PROTECTED_BRANDS) {
     const isOfficial = entry.official.some(
-      (off) => hostname === off || hostname.endsWith(`.${off}`)
+      (off) => bareHostname === off || bareHostname.endsWith(`.${off}`)
     );
     if (isOfficial) continue;
 
@@ -344,7 +429,7 @@ export async function inspectUrl(rawUrl) {
     }
 
     const sld = labels.length >= 2 ? normalizeLookalike(labels[labels.length - 2]) : normalizedHost;
-    if (sld.length >= 4 && Math.abs(sld.length - entry.brand.length) <= 2) {
+    if (!isIpHost && sld.length >= 4 && Math.abs(sld.length - entry.brand.length) <= 2) {
       const dist = levenshtein(sld, entry.brand);
       if (dist > 0 && dist <= 2) {
         riskScore += 34;
@@ -373,7 +458,7 @@ export async function inspectUrl(rawUrl) {
   let ssrfBlocked = false;
   let ssrfReason = null;
 
-  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+  if (bareHostname === 'localhost' || bareHostname.endsWith('.localhost')) {
     ssrfBlocked = true;
     ssrfReason =
       'Localhost target blocked by SSRF guard; server-side network probing skipped.';
@@ -383,9 +468,9 @@ export async function inspectUrl(rawUrl) {
       severity: 'Critical',
       detail: ssrfReason,
     });
-  } else if (net.isIP(hostname)) {
-    dnsRecords = [{ address: hostname, family: net.isIPv4(hostname) ? 4 : 6 }];
-    if (isPrivateOrReservedIP(hostname)) {
+  } else if (isIpHost) {
+    dnsRecords = [{ address: bareHostname, family: net.isIPv4(bareHostname) ? 4 : 6 }];
+    if (isPrivateOrReservedIP(bareHostname)) {
       ssrfBlocked = true;
       ssrfReason =
         'Target IP is private, loopback, or reserved; server-side network probing blocked by SSRF guard.';
@@ -399,10 +484,10 @@ export async function inspectUrl(rawUrl) {
   } else {
     try {
       dnsRecords = await Promise.race([
-        dns.lookup(hostname, { all: true }),
+        dns.lookup(bareHostname, { all: true }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('DNS lookup timeout')), 3000)),
       ]);
-      if (dnsRecords.some((r) => isPrivateOrReservedIP(r.address))) {
+      if (dnsRecords.length === 0 || dnsRecords.some((r) => isPrivateOrReservedIP(r.address))) {
         ssrfBlocked = true;
         ssrfReason =
           'Domain resolved to a private/internal/reserved IP range; server-side network probing blocked by SSRF guard.';
@@ -426,7 +511,7 @@ export async function inspectUrl(rawUrl) {
 
   let probeResult = { probed: false, note: 'Skipped due to SSRF protection or unresolved host.' };
   if (!ssrfBlocked && dnsRecords.length > 0) {
-    probeResult = await safeProbeHeaders(parsed.toString());
+    probeResult = await safeProbeHeaders(parsed, dnsRecords);
     if (probeResult.hasRedirect) {
       riskScore += 14;
       anomalies.push({
@@ -465,7 +550,7 @@ export async function inspectUrl(rawUrl) {
           {
             text: JSON.stringify({
               url: parsed.toString(),
-              hostname,
+              hostname: bareHostname,
               rootDomain,
               isHttps,
               riskScore,
@@ -495,7 +580,7 @@ export async function inspectUrl(rawUrl) {
     domainInfo: {
       scheme: parsed.protocol.replace(':', ''),
       isHttps,
-      hostname,
+      hostname: bareHostname,
       rootDomain,
       subdomains,
       tld: tld || 'none',

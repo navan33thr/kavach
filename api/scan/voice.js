@@ -1,5 +1,6 @@
-import multer from 'multer';
 import { analyzeVoiceSample } from '../../server/services/voiceAnalyzer.js';
+import { createAudioUpload, formatUploadError } from '../../server/services/uploadConfig.js';
+import { withApiGuard } from '../_lib/guard.js';
 
 export const config = {
   api: {
@@ -7,10 +8,8 @@ export const config = {
   },
 };
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-});
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const upload = createAudioUpload();
 
 function runMulter(req, res) {
   return new Promise((resolve, reject) => {
@@ -23,24 +22,32 @@ function runMulter(req, res) {
 
 async function readJsonBody(req) {
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_JSON_BYTES) {
+      const err = new Error('Request JSON payload exceeds 2 MB limit.');
+      err.statusCode = 413;
+      throw err;
+    }
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? JSON.parse(raw) : {};
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
+export default withApiGuard(async function handler(req, res) {
   try {
     const contentType = req.headers['content-type'] || '';
     let body = {};
 
     if (contentType.includes('multipart/form-data')) {
-      await runMulter(req, res);
+      try {
+        await runMulter(req, res);
+      } catch (uploadErr) {
+        const { status, message } = formatUploadError(uploadErr);
+        return res.status(status).json({ error: message });
+      }
       body = req.body || {};
     } else if (req.body && typeof req.body === 'object') {
       body = req.body;
@@ -61,6 +68,8 @@ export default async function handler(req, res) {
     });
     return res.status(200).json(result);
   } catch (err) {
-    return res.status(400).json({ error: err?.message || 'Failed to analyse voice sample.' });
+    return res
+      .status(err?.statusCode || 400)
+      .json({ error: err?.message || 'Failed to analyse voice sample.' });
   }
-}
+}, ['POST']);

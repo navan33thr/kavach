@@ -135,30 +135,36 @@ export const SecurityReportsPage: React.FC = () => {
           <h3 className="font-bold text-base mb-1">Risk Distribution</h3>
           <p className="text-xs text-kavach-muted mb-3">Breakdown across recorded scans</p>
           <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={riskDistribution}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={50}
-                  outerRadius={80}
-                  paddingAngle={4}
-                >
-                  {riskDistribution.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#101827',
-                    borderColor: 'rgba(146,159,178,0.2)',
-                    borderRadius: '12px',
-                    color: '#F5F7FA',
-                  }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
+            {riskDistribution.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-kavach-muted">
+                No scan data available to chart yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={riskDistribution}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={50}
+                    outerRadius={80}
+                    paddingAngle={4}
+                  >
+                    {riskDistribution.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#101827',
+                      borderColor: 'rgba(146,159,178,0.2)',
+                      borderRadius: '12px',
+                      color: '#F5F7FA',
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
           </div>
           <div className="flex flex-wrap justify-center gap-3 text-xs mt-1">
             {riskDistribution.map((d) => (

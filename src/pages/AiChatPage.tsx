@@ -142,8 +142,9 @@ export const AiChatPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <label className="text-xs text-kavach-muted">Reply Language:</label>
+          <label htmlFor="chat-lang" className="text-xs text-kavach-muted">Reply Language:</label>
           <select
+            id="chat-lang"
             value={language}
             onChange={(e) => setLanguage(e.target.value as 'en' | 'hi' | 'ta' | 'te')}
             className="px-3 py-1.5 rounded-xl bg-kavach-card border border-kavach-border text-xs font-semibold"
@@ -170,7 +171,7 @@ export const AiChatPage: React.FC = () => {
       </div>
 
       {/* Chat Thread */}
-      <div className="kavach-card flex flex-col h-[540px]">
+      <div className="kavach-card flex flex-col h-[65vh] min-h-[420px] max-h-[600px]">
         <div className="px-5 py-3 border-b border-kavach-border flex items-center justify-between text-xs">
           <div className="flex items-center gap-2 text-[#55D6BE] font-semibold">
             <ShieldCheck className="w-4 h-4" />
@@ -269,6 +270,7 @@ export const AiChatPage: React.FC = () => {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            aria-label="Message to KAVACH AI"
             placeholder="Ask a question or paste a suspicious message..."
             className="flex-1 px-4 py-3 rounded-xl bg-kavach-bg/80 border border-kavach-border text-sm focus:outline-none focus:border-[#55D6BE]/60"
           />

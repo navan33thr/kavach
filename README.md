@@ -7,7 +7,7 @@
 
 1. **Install dependencies (Node.js 20+ required):**
    ```bash
-   cd C:\kavach
+   cd kavach
    npm install
    ```
 
@@ -38,19 +38,19 @@
 
 ## Security & Performance Architecture
 
-- **Automated Test Suite (`tests/`):** Covers scam text vector detection, SSRF guard (`localhost`, loopback, RFC1918, IPv6 ULA/link-local), lookalike domain scoring, VoiceGuard deepfake honesty limits, KAVACH AI chat guidance, TTL caching, and API rate limiting using Node's native `node:test` runner (`npm test`) plus GitHub Actions CI (`.github/workflows/ci.yml`).
-- **SSRF-Safe Link Inspector:** Validates URL schemes (`http`/`https`), rejects embedded credentials, resolves DNS and blocks private/reserved IPs before probing, disables automatic redirects (`redirect: 'manual'`), and explicitly notes HTTPS never proves legitimacy.
-- **API Hardening & Efficiency:** Includes security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`), per-IP sliding-window rate limiting on `/api/*`, bounded LRU/TTL caching (`TtlCache`), route-level `React.lazy` code splitting, and Vite vendor chunking.
+- **Automated Test Suite (`tests/`):** Covers scam text vector detection, SSRF guard (`localhost`, loopback, RFC1918, bracketed IPv6, IPv4-mapped IPv6, and DNS-rebinding-pinned probes), lookalike domain scoring, VoiceGuard deepfake honesty limits, KAVACH AI chat guidance, TTL caching, upload validation, and API rate limiting using Node's native `node:test` runner (`npm test`) plus GitHub Actions CI (`.github/workflows/ci.yml`).
+- **SSRF-Safe Link Inspector:** Validates URL schemes (`http`/`https`), rejects embedded credentials, resolves DNS and blocks private/reserved/mapped IPv6 IPs before pinning the validated IP for HTTP `HEAD` probing (preventing DNS rebinding), disables automatic redirects, and explicitly notes HTTPS never proves legitimacy.
+- **API Hardening & Efficiency:** Applies security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`), per-IP rate limiting, 10 MB audio MIME validation (`multer` 2.x), `CORS_ORIGIN` checks across both Express (`server/`) and Vercel serverless functions (`api/`), bounded TTL caching (`TtlCache`), route-level `React.lazy` splitting, and transparent browser Demo Fallback when `/api/*` is unreachable.
 
 ## Core Modules
 
 - **Overview Command Centre:** Protection readiness score, live/sample threat stats, Recharts telemetry, daily cyber awareness, and 3-scenario interactive **Try Demo** launcher.
-- **AI Scam Scanner:** Analyses SMS, WhatsApp chats, emails, job offers, bank alerts, and digital arrest threats across 10 fraud vectors with inline highlighted phrases, **Scam DNA** manipulation bars, Trust Verification Checklist, and One-Click Evidence Pack export.
+- **AI Scam Scanner:** Analyses SMS, WhatsApp chats, emails, job offers, bank alerts, and digital arrest threats (10 fraud vectors in Gemini AI; 7 grouped vectors in Demo Mode) with inline highlighted phrases, **Scam DNA** manipulation bars, Trust Verification Checklist, and One-Click Evidence Pack export.
 - **Link Inspector:** SSRF-safe server-side URL inspection and visual domain anatomy panel.
-- **VoiceGuard:** Microphone recording, audio upload, and 3 playable fictional voice scenarios with animated waveform, transcription, linguistic coercion detection, and honest separation from biometric deepfake detection.
-- **KAVACH AI Chat:** Calm, non-judgmental companion with inline scam screening and multilingual summaries.
+- **VoiceGuard:** Microphone recording, audio upload, and 3 playable fictional voice scenarios with animated waveform visualization, Gemini multimodal or browser speech transcription, linguistic coercion detection, and honest separation from biometric deepfake detection.
+- **KAVACH AI Chat:** Calm, non-judgmental companion with inline scam screening and live Gemini multilingual summaries (English playbook in Demo Mode).
 - **Panic Mode:** Full-focus emergency intervention with 5-step STOP/DISCONNECT/VERIFY/ALERT/REPORT workflow, India 1930 / `cybercrime.gov.in` guidance, incident notes, and evidence export.
 - **Family Shield:** Trusted circle management, privacy-preserving Family Safety Score, and consent-gated simulated family alerts.
 - **Scam Intelligence & Pattern Explorer:** 10 scam categories with side-by-side tactic comparison.
 - **Learn & Practice Simulator:** 5 fictional interactive roleplay scenarios with debrief scorecard.
-- **Security Reports & Settings:** Searchable audit log, CSV & printable PDF report export, Dark/Light theme, Accessibility Mode, and live API health status.
+- **Security Reports & Settings:** Searchable audit log, CSV export and browser Print-to-PDF report, Dark/Light theme, Accessibility Mode, and live API health status.

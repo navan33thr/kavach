@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +11,7 @@ import { inspectUrl } from './services/linkInspector.js';
 import { analyzeVoiceSample } from './services/voiceAnalyzer.js';
 import { handleChatTurn, handleSimulatorTurn } from './services/chatAssistant.js';
 import { createRateLimiter } from './services/rateLimiter.js';
+import { createAudioUpload, formatUploadError } from './services/uploadConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,9 +33,11 @@ const allowedOrigins = (process.env.CORS_ORIGIN || '')
   .map((o) => o.trim())
   .filter(Boolean);
 
+const isProd = process.env.NODE_ENV === 'production';
+
 app.use(
   cors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+    origin: allowedOrigins.length > 0 ? allowedOrigins : isProd ? false : true,
   })
 );
 app.use(express.json({ limit: '2mb' }));
@@ -43,10 +45,7 @@ app.use(express.json({ limit: '2mb' }));
 const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
 app.use('/api', apiRateLimiter);
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-});
+const upload = createAudioUpload();
 
 app.get('/api/health', (_req, res) => {
   res.json(getHealthStatus());
@@ -72,23 +71,29 @@ app.post('/api/scan/url', async (req, res) => {
   }
 });
 
-app.post('/api/scan/voice', upload.single('audio'), async (req, res) => {
-  try {
-    const audioBase64 = req.file ? req.file.buffer.toString('base64') : undefined;
-    const mimeType = req.file ? req.file.mimetype : undefined;
-    const { transcript, durationSeconds, scenarioTitle } = req.body || {};
+app.post('/api/scan/voice', (req, res) => {
+  upload.single('audio')(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const { status, message } = formatUploadError(uploadErr);
+      return res.status(status).json({ error: message });
+    }
+    try {
+      const audioBase64 = req.file ? req.file.buffer.toString('base64') : undefined;
+      const mimeType = req.file ? req.file.mimetype : undefined;
+      const { transcript, durationSeconds, scenarioTitle } = req.body || {};
 
-    const result = await analyzeVoiceSample({
-      audioBase64,
-      mimeType,
-      transcript,
-      durationSeconds,
-      scenarioTitle,
-    });
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message || 'Failed to analyse voice sample.' });
-  }
+      const result = await analyzeVoiceSample({
+        audioBase64,
+        mimeType,
+        transcript,
+        durationSeconds,
+        scenarioTitle,
+      });
+      return res.json(result);
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Failed to analyse voice sample.' });
+    }
+  });
 });
 
 app.post('/api/chat', async (req, res) => {
@@ -119,7 +124,8 @@ if (fs.existsSync(distPath)) {
 }
 
 app.use((err, _req, res, _next) => {
-  res.status(500).json({ error: err?.message || 'Internal server error' });
+  const status = err?.statusCode || (err?.type === 'entity.too.large' ? 413 : 500);
+  res.status(status).json({ error: err?.message || 'Internal server error' });
 });
 
 app.listen(PORT, () => {

@@ -133,6 +133,7 @@ export const FamilyShieldPage: React.FC = () => {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
+              aria-label="Trusted contact full name"
               placeholder="Full Name (e.g. Suresh Sharma)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-kavach-bg/80 border border-kavach-border text-sm"
             />
@@ -141,6 +142,7 @@ export const FamilyShieldPage: React.FC = () => {
               required
               value={relationship}
               onChange={(e) => setRelationship(e.target.value)}
+              aria-label="Relationship to trusted contact"
               placeholder="Relationship (e.g. Father, Sister)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-kavach-bg/80 border border-kavach-border text-sm"
             />
@@ -149,6 +151,7 @@ export const FamilyShieldPage: React.FC = () => {
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+              aria-label="Trusted contact phone number"
               placeholder="Phone Number (+91 ...)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-kavach-bg/80 border border-kavach-border text-sm"
             />

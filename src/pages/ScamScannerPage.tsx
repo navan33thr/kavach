@@ -180,8 +180,9 @@ export const ScamScannerPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <label className="text-xs text-kavach-muted font-medium">Summary Language:</label>
+          <label htmlFor="scanner-lang" className="text-xs text-kavach-muted font-medium">Summary Language:</label>
           <select
+            id="scanner-lang"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
             className="px-3 py-1.5 rounded-xl bg-kavach-card border border-kavach-border text-xs font-semibold"
@@ -237,11 +238,12 @@ export const ScamScannerPage: React.FC = () => {
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={6}
+            aria-label="Suspicious message or conversation to analyse"
             placeholder="Paste the suspicious message, WhatsApp conversation, job offer, or digital arrest notice here..."
             className="w-full rounded-xl bg-kavach-bg/80 border border-kavach-border p-4 text-sm leading-relaxed focus:outline-none focus:border-[#E9B949]/60 transition resize-y"
           />
           {loading && (
-            <div className="absolute inset-0 rounded-xl bg-[#080D18]/80 backdrop-blur-[2px] flex flex-col items-center justify-center overflow-hidden">
+            <div aria-live="polite" className="absolute inset-0 rounded-xl bg-[#080D18]/80 backdrop-blur-[2px] flex flex-col items-center justify-center overflow-hidden">
               <div className="w-full h-1 bg-gradient-to-r from-transparent via-[#E9B949] to-transparent animate-scan absolute top-0" />
               <ScanSearch className="w-8 h-8 text-[#E9B949] animate-pulse mb-2" />
               <span className="text-sm font-semibold text-[#F5F7FA]">
@@ -252,7 +254,7 @@ export const ScamScannerPage: React.FC = () => {
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
+          <div role="alert" className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -301,6 +303,7 @@ export const ScamScannerPage: React.FC = () => {
       {/* Results Screen */}
       {!loading && result && (
         <motion.div
+          aria-live="polite"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           className="space-y-6"

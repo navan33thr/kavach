@@ -364,10 +364,11 @@ export const VoiceGuardPage: React.FC = () => {
 
         {/* Speech Transcript */}
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-kavach-muted mb-2">
+          <label htmlFor="voice-transcript" className="block text-xs font-bold uppercase tracking-wider text-kavach-muted mb-2">
             Speech Transcript (Auto-captured or Editable)
           </label>
           <textarea
+            id="voice-transcript"
             value={transcript}
             onChange={(e) => setTranscript(e.target.value)}
             rows={4}
@@ -377,7 +378,7 @@ export const VoiceGuardPage: React.FC = () => {
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
+          <div role="alert" className="p-3 rounded-xl bg-[#FF5C67]/15 border border-[#FF5C67]/40 text-xs text-[#FF5C67] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>

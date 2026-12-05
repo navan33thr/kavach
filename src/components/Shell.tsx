@@ -270,12 +270,18 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
                 </span>
                 <span
                   className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                    apiHealth.geminiConfigured
+                    !apiHealth.reachable
+                      ? 'bg-[#FF5C67]/10 text-[#FF5C67] border-[#FF5C67]/30'
+                      : apiHealth.geminiConfigured
                       ? 'bg-[#55D6BE]/10 text-[#55D6BE] border-[#55D6BE]/30'
                       : 'bg-[#E9B949]/10 text-[#E9B949] border-[#E9B949]/30'
                   }`}
                 >
-                  {apiHealth.geminiConfigured ? 'LIVE AI' : 'DEMO MODE'}
+                  {!apiHealth.reachable
+                    ? 'OFFLINE DEMO'
+                    : apiHealth.geminiConfigured
+                    ? 'LIVE AI'
+                    : 'DEMO MODE'}
                 </span>
               </div>
               <p className="text-[11px] text-kavach-muted hidden sm:block truncate">
