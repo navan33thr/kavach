@@ -5,8 +5,10 @@ import type {
   VoiceAnalysisResult,
 } from '../types/kavach';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+  const res = await fetch(`${API_BASE}${url}`, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed with HTTP ${res.status}`);

@@ -1,4 +1,48 @@
 import { callGemini, isGeminiConfigured } from './geminiService.js';
+import { TtlCache } from './cache.js';
+
+const ALLOWED_SOURCE_TYPES = new Set([
+  'message',
+  'whatsapp',
+  'digital_arrest',
+  'bank_notification',
+  'job_offer',
+  'email',
+  'voice_transcript',
+  'chat_paste',
+]);
+
+const ALLOWED_LANGUAGES = new Set(['en', 'hi', 'ta', 'te']);
+
+const scamCache = new TtlCache({ maxEntries: 150, ttlMs: 5 * 60 * 1000 });
+
+const PATTERNS = {
+  authority:
+    /(cbi|ncb|enforcement directorate|cyber crime|police|trai|customs|arrest warrant|digital arrest|money laundering|aadhaar.*misuse|sim.*block)/i,
+  authorityPhrase:
+    /(?:cbi|ncb|trai|enforcement directorate|cyber\s*crime|arrest\s*warrant|digital\s*arrest|money\s*laundering|illegal\s*parcel)[^.!?\n]{0,45}/i,
+  urgency:
+    /(within\s*\d+\s*(?:min|hour|hr)|immediately|urgent|today only|last warning|expire|suspended|blocked\s*(?:today|soon|in\s*\d+)|act now)/i,
+  urgencyPhrase:
+    /(?:within\s*\d+\s*(?:minutes?|hours?|hrs?)|immediately|urgent(?:ly)?|last\s*warning|blocked\s*(?:today|in\s*\d+\s*hours?))[^.!?\n]{0,30}/i,
+  credentials:
+    /(otp|cvv|pin|password|kyc|pan\s*card|aadhaar|anydesk|teamviewer|quicksupport|apk|verify\s*account)/i,
+  credentialsPhrase:
+    /(?:update\s*(?:your\s*)?kyc|share\s*(?:the\s*)?otp|anydesk|teamviewer|pan\s*(?:card|details)|account\s*(?:will\s*be\s*)?(?:blocked|suspended))[^.!?\n]{0,40}/i,
+  payment:
+    /(transfer|upi|pay\s*rs|₹|inr|\$\d+|deposit|processing\s*fee|registration\s*fee|fine|bail|verification\s*amount|refund\s*after)/i,
+  paymentPhrase:
+    /(?:transfer|deposit|pay|send|upi|registration\s*fee|processing\s*fee|verification\s*(?:amount|charge))[^.!?\n]{0,45}/i,
+  secrecy:
+    /(do not tell|don't tell|keep\s*(?:this\s*)?confidential|stay on\s*(?:the\s*)?(?:call|video)|don't disconnect|nobody should know)/i,
+  secrecyPhrase:
+    /(?:do\s*not\s*tell|don't\s*tell|stay\s*on\s*(?:the\s*)?(?:call|video)|keep\s*(?:it\s*)?confidential|don't\s*disconnect)[^.!?\n]{0,35}/i,
+  lure:
+    /(work from home|daily\s*income|part[\s-]*time\s*job|telegram|guaranteed\s*returns|double\s*your\s*money|won\s*a\s*lottery|prize|selected\s*for\s*job|hr\s*department)/i,
+  lurePhrase:
+    /(?:guaranteed\s*returns|daily\s*(?:income|earning)|part[\s-]*time\s*job|telegram\s*(?:task|group)|won\s*(?:a\s*)?lottery)[^.!?\n]{0,40}/i,
+  url: /https?:\/\/[^\s]+/i,
+};
 
 const SYSTEM_PROMPT = `You are KAVACH, an expert cybersecurity and anti-fraud analyst protecting everyday citizens, elderly parents, students, and job seekers from AI-powered scams.
 
@@ -42,15 +86,12 @@ Return ONLY valid JSON matching this exact structure:
   "localizedExplanation": "<if targetLanguage is not en, short simple translation/explanation in that language, else empty string>"
 }`;
 
-function findExactMatches(text, regexList, category, reason) {
-  const results = [];
-  for (const rx of regexList) {
-    const match = text.match(rx);
-    if (match && match[0]) {
-      results.push({ phrase: match[0], reason, category });
-    }
+function extractPhrase(text, regex, category, reason) {
+  const match = text.match(regex);
+  if (match && match[0]) {
+    return [{ phrase: match[0], reason, category }];
   }
-  return results;
+  return [];
 }
 
 function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en') {
@@ -68,123 +109,122 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     'Credential Harvest': 6,
   };
 
-  // 1. Digital Arrest / Law Enforcement Impersonation
-  if (/(cbi|ncb|enforcement directorate|cyber crime|police|trai|customs|arrest warrant|digital arrest|money laundering|aadhaar.*misuse|sim.*block)/i.test(lower)) {
+  if (PATTERNS.authority.test(lower)) {
     score += 36;
-    tacticScores.Authority = Math.max(tacticScores.Authority, 92);
-    tacticScores.Fear = Math.max(tacticScores.Fear, 88);
+    tacticScores.Authority = 92;
+    tacticScores.Fear = 88;
     indicators.push({
       name: 'Authority & Law Enforcement Impersonation',
       severity: 'Critical',
-      explanation: 'References police, CBI, TRAI, customs, or arrest warrants—a hallmark of "Digital Arrest" coercion scams.',
+      explanation:
+        'References police, CBI, TRAI, customs, or arrest warrants—a hallmark of "Digital Arrest" coercion scams.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:cbi|ncb|trai|enforcement directorate|cyber\s*crime|arrest\s*warrant|digital\s*arrest|money\s*laundering|illegal\s*parcel)[^.!?\n]{0,45}/i],
+        PATTERNS.authorityPhrase,
         'Authority Impersonation',
         'Real Indian law enforcement agencies never conduct interrogations, issue warrants, or demand settlements via WhatsApp/Skype/video calls.'
       )
     );
   }
 
-  // 2. Artificial Urgency
-  if (/(within\s*\d+\s*(?:min|hour|hr)|immediately|urgent|today only|last warning|expire|suspended|blocked\s*(?:today|soon|in\s*\d+)|act now)/i.test(lower)) {
+  if (PATTERNS.urgency.test(lower)) {
     score += 22;
-    tacticScores.Urgency = Math.max(tacticScores.Urgency, 86);
+    tacticScores.Urgency = 86;
     indicators.push({
       name: 'Artificial Urgency & Time Pressure',
       severity: 'High',
-      explanation: 'Pressures the victim to act immediately before they can pause, verify, or consult family members.',
+      explanation:
+        'Pressures the victim to act immediately before they can pause, verify, or consult family members.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:within\s*\d+\s*(?:minutes?|hours?|hrs?)|immediately|urgent(?:ly)?|last\s*warning|blocked\s*(?:today|in\s*\d+\s*hours?))[^.!?\n]{0,30}/i],
+        PATTERNS.urgencyPhrase,
         'Artificial Urgency',
         'Urgency is engineered to bypass critical thinking.'
       )
     );
   }
 
-  // 3. OTP / KYC / Credentials / Remote Access
-  if (/(otp|cvv|pin|password|kyc|pan\s*card|aadhaar|anydesk|teamviewer|quicksupport|apk|verify\s*account)/i.test(lower)) {
+  if (PATTERNS.credentials.test(lower)) {
     score += 26;
-    tacticScores['Credential Harvest'] = Math.max(tacticScores['Credential Harvest'], 90);
+    tacticScores['Credential Harvest'] = 90;
     indicators.push({
       name: 'Credential / KYC / Remote-Access Solicitation',
       severity: 'High',
-      explanation: 'Mentions sensitive authentication items (OTP, KYC, PAN) or remote screen-sharing tools used to take over banking apps.',
+      explanation:
+        'Mentions sensitive authentication items (OTP, KYC, PAN) or remote screen-sharing tools used to take over banking apps.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:update\s*(?:your\s*)?kyc|share\s*(?:the\s*)?otp|anydesk|teamviewer|pan\s*(?:card|details)|account\s*(?:will\s*be\s*)?(?:blocked|suspended))[^.!?\n]{0,40}/i],
+        PATTERNS.credentialsPhrase,
         'Credential Harvest',
         'Banks never ask for OTPs, remote-access apps, or urgent KYC links via SMS/WhatsApp.'
       )
     );
   }
 
-  // 4. Financial Request / Escrow / UPI
-  if (/(transfer|upi|pay\s*rs|₹|inr|\$\d+|deposit|processing\s*fee|registration\s*fee|fine|bail|verification\s*amount|refund\s*after)/i.test(lower)) {
+  if (PATTERNS.payment.test(lower)) {
     score += 24;
     tacticScores.Fear = Math.max(tacticScores.Fear, 72);
     indicators.push({
       name: 'Suspicious Payment or Fee Instruction',
       severity: 'High',
-      explanation: 'Requests money transfer, "verification deposit", fine, or upfront fee—legitimate agencies and employers do not operate this way.',
+      explanation:
+        'Requests money transfer, "verification deposit", fine, or upfront fee—legitimate agencies and employers do not operate this way.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:transfer|deposit|pay|send|upi|registration\s*fee|processing\s*fee|verification\s*(?:amount|charge))[^.!?\n]{0,45}/i],
+        PATTERNS.paymentPhrase,
         'Payment Coercion',
         'Direct transfer requests under pressure or for job/refund clearance are major fraud signals.'
       )
     );
   }
 
-  // 5. Isolation / Secrecy
-  if (/(do not tell|don't tell|keep\s*(?:this\s*)?confidential|stay on\s*(?:the\s*)?(?:call|video)|don't disconnect|nobody should know)/i.test(lower)) {
+  if (PATTERNS.secrecy.test(lower)) {
     score += 20;
-    tacticScores.Secrecy = Math.max(tacticScores.Secrecy, 94);
+    tacticScores.Secrecy = 94;
     indicators.push({
       name: 'Isolation & Secrecy Tactics',
       severity: 'Critical',
-      explanation: 'Instructs the target not to inform family or hang up—designed to prevent outside intervention.',
+      explanation:
+        'Instructs the target not to inform family or hang up—designed to prevent outside intervention.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:do\s*not\s*tell|don't\s*tell|stay\s*on\s*(?:the\s*)?(?:call|video)|keep\s*(?:it\s*)?confidential|don't\s*disconnect)[^.!?\n]{0,35}/i],
+        PATTERNS.secrecyPhrase,
         'Isolation',
         'Secrecy demands are a signature psychological control tactic.'
       )
     );
   }
 
-  // 6. Fake Job / Investment / Lottery
-  if (/(work from home|daily\s*income|part[\s-]*time\s*job|telegram|guaranteed\s*returns|double\s*your\s*money|won\s*a\s*lottery|prize|selected\s*for\s*job|hr\s*department)/i.test(lower)) {
+  if (PATTERNS.lure.test(lower)) {
     score += 24;
-    tacticScores.Greed = Math.max(tacticScores.Greed, 85);
+    tacticScores.Greed = 85;
     indicators.push({
       name: 'Unrealistic Job / Investment / Reward Lure',
       severity: 'High',
-      explanation: 'Promises easy daily earnings, guaranteed investment returns, or unprompted job offers.',
+      explanation:
+        'Promises easy daily earnings, guaranteed investment returns, or unprompted job offers.',
     });
     suspiciousPhrases.push(
-      ...findExactMatches(
+      ...extractPhrase(
         text,
-        [/(?:guaranteed\s*returns|daily\s*(?:income|earning)|part[\s-]*time\s*job|telegram\s*(?:task|group)|won\s*(?:a\s*)?lottery)[^.!?\n]{0,40}/i],
+        PATTERNS.lurePhrase,
         'Financial Lure',
         'Task scams and fake high-return groups start with small payouts before locking larger deposits.'
       )
     );
   }
 
-  // 7. Embedded suspicious link
-  const urlMatch = text.match(/https?:\/\/[^\s]+/i);
+  const urlMatch = text.match(PATTERNS.url);
   if (urlMatch) {
     score += 16;
     indicators.push({
@@ -204,13 +244,9 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
   let classification = 'Suspicious';
   if (score >= 80) classification = 'Critical';
   else if (score >= 55) classification = 'High Risk';
-  else if (score >= 28) classification = 'Suspicious';
-  else classification = 'Suspicious'; // Conservative: avoid blindly marking unverified external messages Safe
 
-  // If truly benign personal/informational text with zero triggers and reasonable length
   if (indicators.length === 0 && text.trim().length > 25) {
     score = 15;
-    classification = 'Suspicious';
     indicators.push({
       name: 'No Explicit Fraud Keywords Detected (Unverified Sender)',
       severity: 'Low',
@@ -219,7 +255,6 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     });
   } else if (indicators.length === 0) {
     score = 24;
-    classification = 'Suspicious';
     indicators.push({
       name: 'Insufficient Context',
       severity: 'Low',
@@ -299,6 +334,9 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
   };
 }
 
+/**
+ * Analyses a suspicious message across 10 fraud vectors using Gemini AI or Demo Mode fallback.
+ */
 export async function analyzeScamText({ text, sourceType = 'message', language = 'en' }) {
   const cleanText = typeof text === 'string' ? text.trim() : '';
   if (!cleanText || cleanText.length < 4) {
@@ -308,13 +346,25 @@ export async function analyzeScamText({ text, sourceType = 'message', language =
     throw new Error('Message exceeds maximum length of 15,000 characters.');
   }
 
+  const safeSource = ALLOWED_SOURCE_TYPES.has(sourceType) ? sourceType : 'message';
+  const safeLanguage = ALLOWED_LANGUAGES.has(language) ? language : 'en';
+  const modeKey = isGeminiConfigured() ? 'live' : 'demo';
+  const cacheKey = `${modeKey}|${safeSource}|${safeLanguage}|${cleanText}`;
+
+  const cached = scamCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   if (!isGeminiConfigured()) {
-    return runHeuristicDemoAnalysis(cleanText, sourceType, language);
+    const demoResult = runHeuristicDemoAnalysis(cleanText, safeSource, safeLanguage);
+    scamCache.set(cacheKey, demoResult);
+    return demoResult;
   }
 
   try {
-    const userPrompt = `Source Type: ${sourceType}
-Requested Secondary Language Summary: ${language}
+    const userPrompt = `Source Type: ${safeSource}
+Requested Secondary Language Summary: ${safeLanguage}
 
 Analyze this content carefully:
 """
@@ -329,26 +379,38 @@ ${cleanText}
     });
 
     const riskScore = Math.max(0, Math.min(100, Math.round(Number(aiResult.riskScore) || 50)));
-    return {
+    const result = {
       mode: 'live_ai',
-      sourceType,
+      sourceType: safeSource,
       riskScore,
-      classification: aiResult.classification || (riskScore >= 75 ? 'Critical' : riskScore >= 50 ? 'High Risk' : 'Suspicious'),
+      classification:
+        aiResult.classification ||
+        (riskScore >= 75 ? 'Critical' : riskScore >= 50 ? 'High Risk' : 'Suspicious'),
       scamCategory: aiResult.scamCategory || 'Potential Social Engineering',
       summary: aiResult.summary || 'Analysis completed.',
       indicators: Array.isArray(aiResult.indicators) ? aiResult.indicators : [],
-      suspiciousPhrases: Array.isArray(aiResult.suspiciousPhrases) ? aiResult.suspiciousPhrases : [],
-      manipulationTactics: Array.isArray(aiResult.manipulationTactics) ? aiResult.manipulationTactics : [],
-      recommendedActions: Array.isArray(aiResult.recommendedActions) ? aiResult.recommendedActions : [],
-      verificationChecklist: Array.isArray(aiResult.verificationChecklist) ? aiResult.verificationChecklist : [],
+      suspiciousPhrases: Array.isArray(aiResult.suspiciousPhrases)
+        ? aiResult.suspiciousPhrases
+        : [],
+      manipulationTactics: Array.isArray(aiResult.manipulationTactics)
+        ? aiResult.manipulationTactics
+        : [],
+      recommendedActions: Array.isArray(aiResult.recommendedActions)
+        ? aiResult.recommendedActions
+        : [],
+      verificationChecklist: Array.isArray(aiResult.verificationChecklist)
+        ? aiResult.verificationChecklist
+        : [],
       confidence: aiResult.confidence || 'Medium',
       limitations:
         aiResult.limitations ||
         'AI analysis evaluates linguistic and psychological fraud cues; always verify sender identity through official channels.',
       localizedExplanation: aiResult.localizedExplanation || '',
     };
+    scamCache.set(cacheKey, result);
+    return result;
   } catch (err) {
-    const fallback = runHeuristicDemoAnalysis(cleanText, sourceType, language);
+    const fallback = runHeuristicDemoAnalysis(cleanText, safeSource, safeLanguage);
     fallback.demoNotice = `Live AI unavailable (${err.message}). Showing explicit DEMO fallback analysis.`;
     return fallback;
   }

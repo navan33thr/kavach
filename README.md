@@ -5,7 +5,7 @@
 
 ## Quick Start
 
-1. **Install dependencies:**
+1. **Install dependencies (Node.js 20+ required):**
    ```bash
    cd C:\kavach
    npm install
@@ -18,8 +18,9 @@
    GEMINI_API_KEY=your_google_gemini_api_key
    GEMINI_MODEL=gemini-2.5-flash
    GOOGLE_SAFE_BROWSING_KEY=
+   CORS_ORIGIN=
    ```
-   > **Security:** API keys are read strictly on the Express backend (`server/`) and are never exposed to the browser.
+   > **Security:** API keys are read strictly on the backend (`server/` and `api/`) and are never exposed to the browser.
 
 3. **Run in Development (Frontend + Backend API):**
    ```bash
@@ -28,21 +29,28 @@
    - Frontend: `http://localhost:5173`
    - Backend API: `http://localhost:3001`
 
-4. **Production Build & Start:**
+4. **Automated Tests & Production Build:**
    ```bash
+   npm test
    npm run build
    npm start
    ```
+
+## Security & Performance Architecture
+
+- **Automated Test Suite (`tests/`):** Covers scam text vector detection, SSRF guard (`localhost`, loopback, RFC1918, IPv6 ULA/link-local), lookalike domain scoring, VoiceGuard deepfake honesty limits, KAVACH AI chat guidance, TTL caching, and API rate limiting using Node's native `node:test` runner (`npm test`) plus GitHub Actions CI (`.github/workflows/ci.yml`).
+- **SSRF-Safe Link Inspector:** Validates URL schemes (`http`/`https`), rejects embedded credentials, resolves DNS and blocks private/reserved IPs before probing, disables automatic redirects (`redirect: 'manual'`), and explicitly notes HTTPS never proves legitimacy.
+- **API Hardening & Efficiency:** Includes security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`), per-IP sliding-window rate limiting on `/api/*`, bounded LRU/TTL caching (`TtlCache`), route-level `React.lazy` code splitting, and Vite vendor chunking.
 
 ## Core Modules
 
 - **Overview Command Centre:** Protection readiness score, live/sample threat stats, Recharts telemetry, daily cyber awareness, and 3-scenario interactive **Try Demo** launcher.
 - **AI Scam Scanner:** Analyses SMS, WhatsApp chats, emails, job offers, bank alerts, and digital arrest threats across 10 fraud vectors with inline highlighted phrases, **Scam DNA** manipulation bars, Trust Verification Checklist, and One-Click Evidence Pack export.
-- **Link Inspector:** SSRF-safe server-side URL inspection (blocks private/loopback/reserved IPs, disables auto-redirects, checks typosquatting/lookalike brands/shorteners, and explicitly debunks the "HTTPS = safe" myth).
+- **Link Inspector:** SSRF-safe server-side URL inspection and visual domain anatomy panel.
 - **VoiceGuard:** Microphone recording, audio upload, and 3 playable fictional voice scenarios with animated waveform, transcription, linguistic coercion detection, and honest separation from biometric deepfake detection.
 - **KAVACH AI Chat:** Calm, non-judgmental companion with inline scam screening and multilingual summaries.
 - **Panic Mode:** Full-focus emergency intervention with 5-step STOP/DISCONNECT/VERIFY/ALERT/REPORT workflow, India 1930 / `cybercrime.gov.in` guidance, incident notes, and evidence export.
 - **Family Shield:** Trusted circle management, privacy-preserving Family Safety Score, and consent-gated simulated family alerts.
 - **Scam Intelligence & Pattern Explorer:** 10 scam categories with side-by-side tactic comparison.
 - **Learn & Practice Simulator:** 5 fictional interactive roleplay scenarios with debrief scorecard.
-- **Security Reports & Settings:** Searchable audit log, CSV & printable PDF export, Dark/Light theme, Accessibility Mode, and live API health status.
+- **Security Reports & Settings:** Searchable audit log, CSV & printable PDF report export, Dark/Light theme, Accessibility Mode, and live API health status.

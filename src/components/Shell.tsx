@@ -68,6 +68,12 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
   return (
     <div className="min-h-screen flex bg-kavach-bg text-kavach-text">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#E9B949] focus:text-[#080D18] focus:font-bold"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Sidebar */}
       <aside
         className={`hidden lg:flex flex-col shrink-0 border-r border-kavach-border bg-kavach-secondary/95 transition-all duration-200 no-print ${
@@ -98,6 +104,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             className="p-1.5 rounded-lg text-kavach-muted hover:text-kavach-text hover:bg-white/5 transition"
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
           >
             {collapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -132,6 +139,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
                 key={item.id}
                 onClick={() => handleNav(item.id)}
                 title={collapsed ? item.label : undefined}
+                aria-current={active ? 'page' : undefined}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
                   active
                     ? 'bg-[#E9B949]/14 text-[#E9B949] border border-[#E9B949]/30 shadow-sm'
@@ -290,6 +298,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
                 updateSettings({ accessibilityMode: !settings.accessibilityMode })
               }
               title="Toggle Accessibility Mode (Larger text & high-focus)"
+              aria-pressed={settings.accessibilityMode}
               className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
                 settings.accessibilityMode
                   ? 'bg-[#55D6BE]/20 border-[#55D6BE]/50 text-[#55D6BE]'
@@ -312,7 +321,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
         </header>
 
         {/* Page Viewport */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8 kavach-grid-bg overflow-y-auto">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 md:p-6 lg:p-8 kavach-grid-bg overflow-y-auto focus:outline-none">
           <div className="max-w-[1380px] mx-auto">{children}</div>
         </main>
       </div>

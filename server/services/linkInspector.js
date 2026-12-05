@@ -1,6 +1,9 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { callGemini, isGeminiConfigured } from './geminiService.js';
+import { TtlCache } from './cache.js';
+
+const urlCache = new TtlCache({ maxEntries: 150, ttlMs: 3 * 60 * 1000 });
 
 const SHORTENER_DOMAINS = new Set([
   'bit.ly',
@@ -77,18 +80,21 @@ function isPrivateOrReservedIPv4(ip) {
     return true;
   }
   const [a, b] = parts;
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 127) return true; // Loopback 127.0.0.0/8
-  if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-  if (a >= 224) return true; // Multicast / reserved
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
   return false;
 }
 
-function isPrivateOrReservedIP(ip) {
+/**
+ * Checks whether an IPv4 or IPv6 address belongs to private, loopback, link-local, or reserved space.
+ */
+export function isPrivateOrReservedIP(ip) {
   const clean = ip.toLowerCase();
   if (net.isIPv4(clean)) {
     return isPrivateOrReservedIPv4(clean);
@@ -116,19 +122,24 @@ function normalizeLookalike(str) {
     .replace(/vv/g, 'w');
 }
 
+// Space-optimized O(min(m, n)) Levenshtein distance
 function levenshtein(a, b) {
+  if (a.length < b.length) [a, b] = [b, a];
   const m = a.length;
   const n = b.length;
-  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  let prev = new Uint16Array(n + 1);
+  let curr = new Uint16Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+
   for (let i = 1; i <= m; i++) {
+    curr[0] = i;
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
     }
+    [prev, curr] = [curr, prev];
   }
-  return dp[m][n];
+  return prev[n];
 }
 
 async function safeProbeHeaders(targetUrl) {
@@ -137,7 +148,7 @@ async function safeProbeHeaders(targetUrl) {
   try {
     const res = await fetch(targetUrl, {
       method: 'HEAD',
-      redirect: 'manual', // SSRF protection: never follow redirects blindly
+      redirect: 'manual',
       signal: controller.signal,
       headers: {
         'User-Agent': 'KAVACH-Link-Inspector/1.0 (+safe-header-check)',
@@ -203,6 +214,9 @@ async function checkGoogleSafeBrowsing(urlToCheck) {
   }
 }
 
+/**
+ * Safely inspects a URL for phishing, lookalike brands, risky TLDs, and SSRF targets.
+ */
 export async function inspectUrl(rawUrl) {
   const input = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!input) {
@@ -225,11 +239,21 @@ export async function inspectUrl(rawUrl) {
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Unsupported or unsafe URL scheme (${parsed.protocol}). Only http and https are inspected.`);
+    throw new Error(
+      `Unsupported or unsafe URL scheme (${parsed.protocol}). Only http and https are inspected.`
+    );
   }
 
   if (parsed.username || parsed.password) {
-    throw new Error('URL contains embedded credentials (@), which is a common phishing obfuscation trick.');
+    throw new Error(
+      'URL contains embedded credentials (@), which is a common phishing obfuscation trick.'
+    );
+  }
+
+  const cacheKey = parsed.toString();
+  const cached = urlCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const hostname = parsed.hostname.toLowerCase();
@@ -241,38 +265,37 @@ export async function inspectUrl(rawUrl) {
   const anomalies = [];
   let riskScore = 10;
 
-  // 1. HTTPS check (without claiming HTTPS = safe!)
   const isHttps = parsed.protocol === 'https:';
   if (!isHttps) {
     riskScore += 20;
     anomalies.push({
       type: 'Unencrypted HTTP Protocol',
       severity: 'Medium',
-      detail: 'Connection does not use HTTPS encryption. Note: HTTPS alone never proves a website is legitimate.',
+      detail:
+        'Connection does not use HTTPS encryption. Note: HTTPS alone never proves a website is legitimate.',
     });
   }
 
-  // 2. IP literal hostname
   if (net.isIP(hostname)) {
     riskScore += 35;
     anomalies.push({
       type: 'Raw IP Address Hostname',
       severity: 'High',
-      detail: 'Legitimate banks, couriers, and government portals rarely serve user logins on raw IP addresses.',
+      detail:
+        'Legitimate banks, couriers, and government portals rarely serve user logins on raw IP addresses.',
     });
   }
 
-  // 3. Punycode / IDN Homograph
   if (hostname.includes('xn--')) {
     riskScore += 32;
     anomalies.push({
       type: 'Punycode / Homograph Domain',
       severity: 'High',
-      detail: 'Uses internationalized punycode (xn--), which scammers often exploit to mimic Latin letters.',
+      detail:
+        'Uses internationalized punycode (xn--), which scammers often exploit to mimic Latin letters.',
     });
   }
 
-  // 4. URL Shortener
   if (SHORTENER_DOMAINS.has(rootDomain)) {
     riskScore += 28;
     anomalies.push({
@@ -282,7 +305,6 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  // 5. Risky TLD
   if (RISKY_TLDS.has(tld)) {
     riskScore += 18;
     anomalies.push({
@@ -292,7 +314,6 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  // 6. Excessive subdomains or hyphen-stuffed brand spoofing
   if (subdomains.length >= 2) {
     riskScore += 15;
     anomalies.push({
@@ -302,7 +323,6 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  // 7. Brand Lookalike & Typosquatting Check
   const normalizedHost = normalizeLookalike(hostname);
   for (const entry of PROTECTED_BRANDS) {
     const isOfficial = entry.official.some(
@@ -335,7 +355,6 @@ export async function inspectUrl(rawUrl) {
     }
   }
 
-  // 8. Suspicious path or query params
   const fullPathAndQuery = `${parsed.pathname}${parsed.search}`.toLowerCase();
   const matchedTerms = SUSPICIOUS_PATH_TERMS.filter((term) => fullPathAndQuery.includes(term));
   if (matchedTerms.length > 0) {
@@ -347,16 +366,32 @@ export async function inspectUrl(rawUrl) {
     });
   }
 
-  // 9. Safe DNS Resolution & SSRF Guard
   let dnsRecords = [];
   let ssrfBlocked = false;
   let ssrfReason = null;
 
-  if (net.isIP(hostname)) {
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    ssrfBlocked = true;
+    ssrfReason =
+      'Localhost target blocked by SSRF guard; server-side network probing skipped.';
+    riskScore += 30;
+    anomalies.push({
+      type: 'Private / Localhost Resolution',
+      severity: 'Critical',
+      detail: ssrfReason,
+    });
+  } else if (net.isIP(hostname)) {
     dnsRecords = [{ address: hostname, family: net.isIPv4(hostname) ? 4 : 6 }];
     if (isPrivateOrReservedIP(hostname)) {
       ssrfBlocked = true;
-      ssrfReason = 'Target IP is private, loopback, or reserved; server-side network probing blocked by SSRF guard.';
+      ssrfReason =
+        'Target IP is private, loopback, or reserved; server-side network probing blocked by SSRF guard.';
+      riskScore += 30;
+      anomalies.push({
+        type: 'Private / Internal IP Resolution',
+        severity: 'Critical',
+        detail: ssrfReason,
+      });
     }
   } else {
     try {
@@ -386,7 +421,6 @@ export async function inspectUrl(rawUrl) {
     }
   }
 
-  // 10. Safe non-redirect HEAD probe (only for verified public IPs)
   let probeResult = { probed: false, note: 'Skipped due to SSRF protection or unresolved host.' };
   if (!ssrfBlocked && dnsRecords.length > 0) {
     probeResult = await safeProbeHeaders(parsed.toString());
@@ -400,7 +434,6 @@ export async function inspectUrl(rawUrl) {
     }
   }
 
-  // 11. Optional Google Safe Browsing (only if configured)
   const safeBrowsing = await checkGoogleSafeBrowsing(parsed.toString());
   if (safeBrowsing.matches.length > 0) {
     riskScore = Math.max(riskScore, 92);
@@ -418,7 +451,6 @@ export async function inspectUrl(rawUrl) {
   else if (riskScore >= 50) classification = 'High Risk';
   else if (riskScore >= 25) classification = 'Suspicious';
 
-  // Optional Gemini contextual URL assessment
   let aiSummary = null;
   let mode = 'deterministic_inspector';
   if (isGeminiConfigured()) {
@@ -452,7 +484,7 @@ export async function inspectUrl(rawUrl) {
     }
   }
 
-  return {
+  const finalResult = {
     mode,
     url: parsed.toString(),
     riskScore,
@@ -497,4 +529,7 @@ export async function inspectUrl(rawUrl) {
     httpsDisclaimer:
       'HTTPS encrypts data in transit between your browser and a server—phishing sites routinely obtain free HTTPS certificates. HTTPS never proves a site is legitimate.',
   };
+
+  urlCache.set(cacheKey, finalResult);
+  return finalResult;
 }

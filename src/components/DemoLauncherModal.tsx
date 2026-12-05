@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ShieldAlert, Mic, Link2, Sparkles, ArrowRight } from 'lucide-react';
 import { useKavach } from '../context/KavachContext';
@@ -42,10 +42,22 @@ const SCENARIOS = [
 export const DemoLauncherModal: React.FC = () => {
   const { isDemoModalOpen, setDemoModalOpen, launchDemoScenario } = useKavach();
 
+  useEffect(() => {
+    if (!isDemoModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDemoModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDemoModalOpen, setDemoModalOpen]);
+
   return (
     <AnimatePresence>
       {isDemoModalOpen && (
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-modal-title"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -65,7 +77,7 @@ export const DemoLauncherModal: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5" />
                   INTERACTIVE JUDGE & USER DEMO
                 </div>
-                <h2 className="text-2xl font-bold text-kavach-text">
+                <h2 id="demo-modal-title" className="text-2xl font-bold text-kavach-text">
                   Experience KAVACH Against Real-World Scam Patterns
                 </h2>
                 <p className="text-sm text-kavach-muted mt-1">

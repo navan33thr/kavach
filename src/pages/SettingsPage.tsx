@@ -219,7 +219,7 @@ export const SettingsPage: React.FC = () => {
           <div className="p-3.5 rounded-xl bg-kavach-bg/70 border border-kavach-border">
             <div className="text-kavach-muted">Backend API</div>
             <div className="font-bold mt-1">
-              {apiHealth.reachable ? 'Connected (Port 3001)' : 'Offline / Unreachable'}
+              {apiHealth.reachable ? 'Connected' : 'Offline / Unreachable'}
             </div>
           </div>
           <div className="p-3.5 rounded-xl bg-kavach-bg/70 border border-kavach-border">

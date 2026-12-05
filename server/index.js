@@ -6,11 +6,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { getGeminiModel, isGeminiConfigured } from './services/geminiService.js';
+import { getHealthStatus, isGeminiConfigured } from './services/geminiService.js';
 import { analyzeScamText } from './services/scamAnalyzer.js';
 import { inspectUrl } from './services/linkInspector.js';
 import { analyzeVoiceSample } from './services/voiceAnalyzer.js';
 import { handleChatTurn, handleSimulatorTurn } from './services/chatAssistant.js';
+import { createRateLimiter } from './services/rateLimiter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,26 +19,37 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
-app.use(cors());
+// Security headers middleware
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
+  next();
+});
+
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+  })
+);
 app.use(express.json({ limit: '2mb' }));
+
+const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+app.use('/api', apiRateLimiter);
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max audio upload
+  limits: { fileSize: 10 * 1024 * 1024 },
 });
 
 app.get('/api/health', (_req, res) => {
-  const geminiConfigured = isGeminiConfigured();
-  const safeBrowsingConfigured = Boolean(process.env.GOOGLE_SAFE_BROWSING_KEY?.trim());
-  res.json({
-    status: 'ok',
-    service: 'KAVACH Fraud Protection API',
-    mode: geminiConfigured ? 'live_ai' : 'demo',
-    geminiConfigured,
-    safeBrowsingConfigured,
-    model: getGeminiModel(),
-    timestamp: new Date().toISOString(),
-  });
+  res.json(getHealthStatus());
 });
 
 app.post('/api/scan/message', async (req, res) => {
@@ -98,7 +110,6 @@ app.post('/api/simulator/turn', async (req, res) => {
   }
 });
 
-// Serve built frontend in production if dist/ exists
 const distPath = path.resolve(__dirname, '..', 'dist');
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));

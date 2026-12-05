@@ -1,11 +1,34 @@
 const DEFAULT_MODEL = 'gemini-2.5-flash';
 
+/**
+ * Returns true if a non-empty server-side Gemini API key is configured.
+ */
 export function isGeminiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 10);
 }
 
+/**
+ * Returns the active Gemini model name from environment or default.
+ */
 export function getGeminiModel() {
   return (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+}
+
+/**
+ * Shared health status payload for Express and Vercel serverless /api/health.
+ */
+export function getHealthStatus() {
+  const geminiConfigured = isGeminiConfigured();
+  const safeBrowsingConfigured = Boolean(process.env.GOOGLE_SAFE_BROWSING_KEY?.trim());
+  return {
+    status: 'ok',
+    service: 'KAVACH Fraud Protection API',
+    mode: geminiConfigured ? 'live_ai' : 'demo',
+    geminiConfigured,
+    safeBrowsingConfigured,
+    model: getGeminiModel(),
+    timestamp: new Date().toISOString(),
+  };
 }
 
 function stripCodeFences(raw) {
@@ -16,6 +39,9 @@ function stripCodeFences(raw) {
   return trimmed;
 }
 
+/**
+ * Calls the Google Gemini generateContent REST endpoint with timeout and optional JSON parsing.
+ */
 export async function callGemini({
   systemPrompt,
   parts,
