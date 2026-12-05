@@ -226,8 +226,11 @@ export async function inspectUrl(rawUrl) {
     throw new Error('URL is too long (max 2048 characters).');
   }
 
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input);
+  const looksLikeHostPort = /^[a-zA-Z0-9.-]+:\d+(?:\/|$)/.test(input);
+
   let normalizedInput = input;
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(normalizedInput)) {
+  if (!hasScheme || looksLikeHostPort) {
     normalizedInput = `http://${normalizedInput}`;
   }
 
