@@ -152,7 +152,7 @@ export const ScamSimulatorPage: React.FC = () => {
   };
 
   const evaluateQualityLocally = (
-    sc: SimScenario,
+    _sc: SimScenario,
     msg: string,
     presetQuality?: 'Safe' | 'Caution' | 'Risky'
   ): { quality: 'Safe' | 'Caution' | 'Risky'; hint: string } => {
