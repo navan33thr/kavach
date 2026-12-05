@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-primary: #080d18;
+  --bg-secondary: #101827;
+  --bg-card: #141f30;
+  --text-primary: #f5f7fa;
+  --text-secondary: #929fb2;
+  --border-subtle: rgba(146, 159, 178, 0.14);
+}
+
+html.light {
+  --bg-primary: #f1f5f9;
+  --bg-secondary: #ffffff;
+  --bg-card: #ffffff;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --border-subtle: rgba(15, 23, 42, 0.12);
+}
+
+html.a11y-mode {
+  font-size: 18px;
+}
+
+html.a11y-mode * {
+  letter-spacing: 0.01em;
+}
+
+html.a11y-mode :focus-visible {
+  outline: 3px solid #e9b949 !important;
+  outline-offset: 2px;
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(146, 159, 178, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(233, 185, 73, 0.45);
+}
+
+@layer components {
+  .kavach-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 1rem;
+    transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+  }
+
+  .kavach-glass {
+    background: linear-gradient(
+      135deg,
+      rgba(20, 31, 48, 0.85) 0%,
+      rgba(16, 24, 39, 0.72) 100%
+    );
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  html.light .kavach-glass {
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid rgba(15, 23, 42, 0.1);
+  }
+
+  .kavach-grid-bg {
+    background-image: radial-gradient(rgba(85, 214, 190, 0.08) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
