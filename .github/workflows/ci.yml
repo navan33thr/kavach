@@ -22,8 +22,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: TypeScript strict check
+        run: npm run typecheck
+
       - name: Run automated tests
         run: npm test
 
-      - name: Typecheck & build production bundle
+      - name: Build production bundle
         run: npm run build

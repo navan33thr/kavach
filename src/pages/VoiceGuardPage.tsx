@@ -40,11 +40,25 @@ export const VoiceGuardPage: React.FC = () => {
   const chunksRef = useRef<Blob[]>([]);
   const recordStartRef = useRef<number>(0);
   const animTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  const stopAudioMeter = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
       if (animTimerRef.current) window.clearInterval(animTimerRef.current);
+      stopAudioMeter();
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     };
@@ -53,14 +67,51 @@ export const VoiceGuardPage: React.FC = () => {
   const animateBars = (active: boolean) => {
     if (animTimerRef.current) window.clearInterval(animTimerRef.current);
     if (!active) {
+      stopAudioMeter();
       setWaveformBars(Array.from({ length: 36 }, (_, i) => 16 + ((i * 19) % 45)));
       return;
     }
+    let phase = 0;
     animTimerRef.current = window.setInterval(() => {
+      phase += 0.45;
       setWaveformBars(
-        Array.from({ length: 36 }, () => Math.floor(15 + Math.random() * 80))
+        Array.from({ length: 36 }, (_, idx) =>
+          Math.round(22 + Math.abs(Math.sin(phase + idx * 0.35)) * 68)
+        )
       );
-    }, 110);
+    }, 90);
+  };
+
+  const startLiveAudioMeter = (stream: MediaStream) => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      animateBars(true);
+      return;
+    }
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(freqData);
+        const bars = Array.from({ length: 36 }, (_, i) => {
+          const val = freqData[i % freqData.length] || 0;
+          return Math.max(12, Math.min(96, Math.round((val / 255) * 96)));
+        });
+        setWaveformBars(bars);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    } catch {
+      animateBars(true);
+    }
   };
 
   const runVoiceAnalysis = async (params?: {
@@ -179,7 +230,7 @@ export const VoiceGuardPage: React.FC = () => {
       recorder.start();
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
-      animateBars(true);
+      startLiveAudioMeter(stream);
     } catch {
       setError(
         'Microphone access was denied or unavailable. You can upload an audio file or load one of the sample voice scenarios below.'

@@ -16,32 +16,112 @@ const ALLOWED_LANGUAGES = new Set(['en', 'hi', 'ta', 'te']);
 
 const scamCache = new TtlCache({ maxEntries: 150, ttlMs: 5 * 60 * 1000 });
 
-const PATTERNS = {
-  authority:
-    /(cbi|ncb|enforcement directorate|cyber crime|police|trai|customs|arrest warrant|digital arrest|money laundering|aadhaar.*misuse|sim.*block)/i,
-  authorityPhrase:
-    /(?:cbi|ncb|trai|enforcement directorate|cyber\s*crime|arrest\s*warrant|digital\s*arrest|money\s*laundering|illegal\s*parcel)[^.!?\n]{0,45}/i,
-  urgency:
-    /(within\s*\d+\s*(?:min|hour|hr)|immediately|urgent|today only|last warning|expire|suspended|blocked\s*(?:today|soon|in\s*\d+)|act now)/i,
-  urgencyPhrase:
-    /(?:within\s*\d+\s*(?:minutes?|hours?|hrs?)|immediately|urgent(?:ly)?|last\s*warning|blocked\s*(?:today|in\s*\d+\s*hours?))[^.!?\n]{0,30}/i,
-  credentials:
-    /(otp|cvv|pin|password|kyc|pan\s*card|aadhaar|anydesk|teamviewer|quicksupport|apk|verify\s*account)/i,
-  credentialsPhrase:
-    /(?:update\s*(?:your\s*)?kyc|share\s*(?:the\s*)?otp|anydesk|teamviewer|pan\s*(?:card|details)|account\s*(?:will\s*be\s*)?(?:blocked|suspended))[^.!?\n]{0,40}/i,
-  payment:
-    /(transfer|upi|pay\s*rs|₹|inr|\$\d+|deposit|processing\s*fee|registration\s*fee|fine|bail|verification\s*amount|refund\s*after)/i,
-  paymentPhrase:
-    /(?:transfer|deposit|pay|send|upi|registration\s*fee|processing\s*fee|verification\s*(?:amount|charge))[^.!?\n]{0,45}/i,
-  secrecy:
-    /(do not tell|don't tell|keep\s*(?:this\s*)?confidential|stay on\s*(?:the\s*)?(?:call|video)|don't disconnect|nobody should know)/i,
-  secrecyPhrase:
-    /(?:do\s*not\s*tell|don't\s*tell|stay\s*on\s*(?:the\s*)?(?:call|video)|keep\s*(?:it\s*)?confidential|don't\s*disconnect)[^.!?\n]{0,35}/i,
-  lure:
-    /(work from home|daily\s*income|part[\s-]*time\s*job|telegram|guaranteed\s*returns|double\s*your\s*money|won\s*a\s*lottery|prize|selected\s*for\s*job|hr\s*department)/i,
-  lurePhrase:
-    /(?:guaranteed\s*returns|daily\s*(?:income|earning)|part[\s-]*time\s*job|telegram\s*(?:task|group)|won\s*(?:a\s*)?lottery)[^.!?\n]{0,40}/i,
-  url: /https?:\/\/[^\s]+/i,
+const HEURISTIC_RULES = [
+  {
+    pattern:
+      /(cbi|ncb|enforcement directorate|cyber crime|police|trai|customs|arrest warrant|digital arrest|money laundering|aadhaar.*misuse|sim.*block)/i,
+    phrasePattern:
+      /(?:cbi|ncb|trai|enforcement directorate|cyber\s*crime|arrest\s*warrant|digital\s*arrest|money\s*laundering|illegal\s*parcel)[^.!?\n]{0,45}/i,
+    points: 36,
+    tactics: { Authority: 92, Fear: 88 },
+    indicatorName: 'Authority & Law Enforcement Impersonation',
+    severity: 'Critical',
+    explanation:
+      'References police, CBI, TRAI, customs, or arrest warrants—a hallmark of "Digital Arrest" coercion scams.',
+    phraseCategory: 'Authority Impersonation',
+    phraseReason:
+      'Real Indian law enforcement agencies never conduct interrogations, issue warrants, or demand settlements via WhatsApp/Skype/video calls.',
+  },
+  {
+    pattern:
+      /(within\s*\d+\s*(?:min|hour|hr)|immediately|urgent|today only|last warning|expire|suspended|blocked\s*(?:today|soon|in\s*\d+)|act now)/i,
+    phrasePattern:
+      /(?:within\s*\d+\s*(?:minutes?|hours?|hrs?)|immediately|urgent(?:ly)?|last\s*warning|blocked\s*(?:today|in\s*\d+\s*hours?))[^.!?\n]{0,30}/i,
+    points: 22,
+    tactics: { Urgency: 86 },
+    indicatorName: 'Artificial Urgency & Time Pressure',
+    severity: 'High',
+    explanation:
+      'Pressures the victim to act immediately before they can pause, verify, or consult family members.',
+    phraseCategory: 'Artificial Urgency',
+    phraseReason: 'Urgency is engineered to bypass critical thinking.',
+  },
+  {
+    pattern:
+      /(otp|cvv|pin|password|kyc|pan\s*card|aadhaar|anydesk|teamviewer|quicksupport|apk|verify\s*account)/i,
+    phrasePattern:
+      /(?:update\s*(?:your\s*)?kyc|share\s*(?:the\s*)?otp|anydesk|teamviewer|pan\s*(?:card|details)|account\s*(?:will\s*be\s*)?(?:blocked|suspended))[^.!?\n]{0,40}/i,
+    points: 26,
+    tactics: { 'Credential Harvest': 90 },
+    indicatorName: 'Credential / KYC / Remote-Access Solicitation',
+    severity: 'High',
+    explanation:
+      'Mentions sensitive authentication items (OTP, KYC, PAN) or remote screen-sharing tools used to take over banking apps.',
+    phraseCategory: 'Credential Harvest',
+    phraseReason:
+      'Banks never ask for OTPs, remote-access apps, or urgent KYC links via SMS/WhatsApp.',
+  },
+  {
+    pattern:
+      /(transfer|upi|pay\s*rs|₹|inr|\$\d+|deposit|processing\s*fee|registration\s*fee|fine|bail|verification\s*amount|refund\s*after)/i,
+    phrasePattern:
+      /(?:transfer|deposit|pay|send|upi|registration\s*fee|processing\s*fee|verification\s*(?:amount|charge))[^.!?\n]{0,45}/i,
+    points: 24,
+    tactics: { Fear: 72 },
+    indicatorName: 'Suspicious Payment or Fee Instruction',
+    severity: 'High',
+    explanation:
+      'Requests money transfer, "verification deposit", fine, or upfront fee—legitimate agencies and employers do not operate this way.',
+    phraseCategory: 'Payment Coercion',
+    phraseReason:
+      'Direct transfer requests under pressure or for job/refund clearance are major fraud signals.',
+  },
+  {
+    pattern:
+      /(do not tell|don't tell|keep\s*(?:this\s*)?confidential|stay on\s*(?:the\s*)?(?:call|video)|don't disconnect|nobody should know)/i,
+    phrasePattern:
+      /(?:do\s*not\s*tell|don't\s*tell|stay\s*on\s*(?:the\s*)?(?:call|video)|keep\s*(?:it\s*)?confidential|don't\s*disconnect)[^.!?\n]{0,35}/i,
+    points: 20,
+    tactics: { Secrecy: 94 },
+    indicatorName: 'Isolation & Secrecy Tactics',
+    severity: 'Critical',
+    explanation:
+      'Instructs the target not to inform family or hang up—designed to prevent outside intervention.',
+    phraseCategory: 'Isolation',
+    phraseReason: 'Secrecy demands are a signature psychological control tactic.',
+  },
+  {
+    pattern:
+      /(work from home|daily\s*income|part[\s-]*time\s*job|telegram|guaranteed\s*returns|double\s*your\s*money|won\s*a\s*lottery|prize|selected\s*for\s*job|hr\s*department)/i,
+    phrasePattern:
+      /(?:guaranteed\s*returns|daily\s*(?:income|earning)|part[\s-]*time\s*job|telegram\s*(?:task|group)|won\s*(?:a\s*)?lottery)[^.!?\n]{0,40}/i,
+    points: 24,
+    tactics: { Greed: 85 },
+    indicatorName: 'Unrealistic Job / Investment / Reward Lure',
+    severity: 'High',
+    explanation:
+      'Promises easy daily earnings, guaranteed investment returns, or unprompted job offers.',
+    phraseCategory: 'Financial Lure',
+    phraseReason:
+      'Task scams and fake high-return groups start with small payouts before locking larger deposits.',
+  },
+];
+
+const URL_PATTERN = /https?:\/\/[^\s]+/i;
+
+const LANGUAGE_HINTS = {
+  hi: {
+    high: 'चेतावनी: इस संदेश में धोखाधड़ी के गंभीर संकेत हैं। किसी भी लिंक पर क्लिक न करें, OTP साझा न करें और पैसे न भेजें। तुरंत परिवार या 1930 हेल्पलाइन से बात करें।',
+    low: 'सावधानी: किसी भी अनजान संदेश पर भरोसा करने से पहले आधिकारिक नंबर से स्वयं जांच करें।',
+  },
+  ta: {
+    high: 'எச்சரிக்கை: இந்தச் செய்தியில் மோசடி அறிகுறிகள் உள்ளன. OTP பகிர வேண்டாம், பணம் அனுப்ப வேண்டாம். 1930 உதவி எண்ணை அழைக்கவும்.',
+    low: 'கவனம்: தெரியாத நபரின் செய்தியை அதிகாரப்பூர்வ சேனல் மூலம் உறுதிப்படுத்தவும்.',
+  },
+  te: {
+    high: 'హెచ్చరిక: ఈ సందేశంలో మోసం సంకేతాలు ఉన్నాయి. OTP లేదా డబ్బు పంపవద్దు. వెంటనే 1930 కు కాల్ చేయండి.',
+    low: 'జాగ్రత్త: ఏదైనా అభ్యర్థనను అధికారిక నంబర్ ద్వారా నిర్ధారించుకోండి.',
+  },
 };
 
 const SYSTEM_PROMPT = `You are KAVACH, an expert cybersecurity and anti-fraud analyst protecting everyday citizens, elderly parents, students, and job seekers from AI-powered scams.
@@ -86,20 +166,10 @@ Return ONLY valid JSON matching this exact structure:
   "localizedExplanation": "<if targetLanguage is not en, short simple translation/explanation in that language, else empty string>"
 }`;
 
-function extractPhrase(text, regex, category, reason) {
-  const match = text.match(regex);
-  if (match && match[0]) {
-    return [{ phrase: match[0], reason, category }];
-  }
-  return [];
-}
-
-function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en') {
-  const lower = text.toLowerCase();
+function evaluateDemoRules(text, lower) {
   const indicators = [];
   const suspiciousPhrases = [];
   let score = 12;
-
   const tacticScores = {
     Authority: 8,
     Urgency: 10,
@@ -109,122 +179,28 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     'Credential Harvest': 6,
   };
 
-  if (PATTERNS.authority.test(lower)) {
-    score += 36;
-    tacticScores.Authority = 92;
-    tacticScores.Fear = 88;
+  for (const rule of HEURISTIC_RULES) {
+    if (!rule.pattern.test(lower)) continue;
+    score += rule.points;
+    for (const [tactic, val] of Object.entries(rule.tactics)) {
+      tacticScores[tactic] = Math.max(tacticScores[tactic], val);
+    }
     indicators.push({
-      name: 'Authority & Law Enforcement Impersonation',
-      severity: 'Critical',
-      explanation:
-        'References police, CBI, TRAI, customs, or arrest warrants—a hallmark of "Digital Arrest" coercion scams.',
+      name: rule.indicatorName,
+      severity: rule.severity,
+      explanation: rule.explanation,
     });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.authorityPhrase,
-        'Authority Impersonation',
-        'Real Indian law enforcement agencies never conduct interrogations, issue warrants, or demand settlements via WhatsApp/Skype/video calls.'
-      )
-    );
+    const match = text.match(rule.phrasePattern);
+    if (match?.[0]) {
+      suspiciousPhrases.push({
+        phrase: match[0],
+        reason: rule.phraseReason,
+        category: rule.phraseCategory,
+      });
+    }
   }
 
-  if (PATTERNS.urgency.test(lower)) {
-    score += 22;
-    tacticScores.Urgency = 86;
-    indicators.push({
-      name: 'Artificial Urgency & Time Pressure',
-      severity: 'High',
-      explanation:
-        'Pressures the victim to act immediately before they can pause, verify, or consult family members.',
-    });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.urgencyPhrase,
-        'Artificial Urgency',
-        'Urgency is engineered to bypass critical thinking.'
-      )
-    );
-  }
-
-  if (PATTERNS.credentials.test(lower)) {
-    score += 26;
-    tacticScores['Credential Harvest'] = 90;
-    indicators.push({
-      name: 'Credential / KYC / Remote-Access Solicitation',
-      severity: 'High',
-      explanation:
-        'Mentions sensitive authentication items (OTP, KYC, PAN) or remote screen-sharing tools used to take over banking apps.',
-    });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.credentialsPhrase,
-        'Credential Harvest',
-        'Banks never ask for OTPs, remote-access apps, or urgent KYC links via SMS/WhatsApp.'
-      )
-    );
-  }
-
-  if (PATTERNS.payment.test(lower)) {
-    score += 24;
-    tacticScores.Fear = Math.max(tacticScores.Fear, 72);
-    indicators.push({
-      name: 'Suspicious Payment or Fee Instruction',
-      severity: 'High',
-      explanation:
-        'Requests money transfer, "verification deposit", fine, or upfront fee—legitimate agencies and employers do not operate this way.',
-    });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.paymentPhrase,
-        'Payment Coercion',
-        'Direct transfer requests under pressure or for job/refund clearance are major fraud signals.'
-      )
-    );
-  }
-
-  if (PATTERNS.secrecy.test(lower)) {
-    score += 20;
-    tacticScores.Secrecy = 94;
-    indicators.push({
-      name: 'Isolation & Secrecy Tactics',
-      severity: 'Critical',
-      explanation:
-        'Instructs the target not to inform family or hang up—designed to prevent outside intervention.',
-    });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.secrecyPhrase,
-        'Isolation',
-        'Secrecy demands are a signature psychological control tactic.'
-      )
-    );
-  }
-
-  if (PATTERNS.lure.test(lower)) {
-    score += 24;
-    tacticScores.Greed = 85;
-    indicators.push({
-      name: 'Unrealistic Job / Investment / Reward Lure',
-      severity: 'High',
-      explanation:
-        'Promises easy daily earnings, guaranteed investment returns, or unprompted job offers.',
-    });
-    suspiciousPhrases.push(
-      ...extractPhrase(
-        text,
-        PATTERNS.lurePhrase,
-        'Financial Lure',
-        'Task scams and fake high-return groups start with small payouts before locking larger deposits.'
-      )
-    );
-  }
-
-  const urlMatch = text.match(PATTERNS.url);
+  const urlMatch = text.match(URL_PATTERN);
   if (urlMatch) {
     score += 16;
     indicators.push({
@@ -239,28 +215,31 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     });
   }
 
-  score = Math.min(98, Math.max(8, score));
+  return { score, tacticScores, indicators, suspiciousPhrases };
+}
 
-  let classification = 'Suspicious';
-  if (score >= 80) classification = 'Critical';
-  else if (score >= 55) classification = 'High Risk';
+function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en') {
+  const lower = text.toLowerCase();
+  const evaluated = evaluateDemoRules(text, lower);
+  const { tacticScores, indicators, suspiciousPhrases } = evaluated;
+  let score = Math.min(98, Math.max(8, evaluated.score));
 
-  if (indicators.length === 0 && text.trim().length > 25) {
-    score = 15;
+  if (indicators.length === 0) {
+    const isShort = text.trim().length <= 25;
+    score = isShort ? 24 : 15;
     indicators.push({
-      name: 'No Explicit Fraud Keywords Detected (Unverified Sender)',
+      name: isShort
+        ? 'Insufficient Context'
+        : 'No Explicit Fraud Keywords Detected (Unverified Sender)',
       severity: 'Low',
-      explanation:
-        'No overt scam phrases were matched in Demo Mode, but absence of keywords does not guarantee the sender is legitimate.',
-    });
-  } else if (indicators.length === 0) {
-    score = 24;
-    indicators.push({
-      name: 'Insufficient Context',
-      severity: 'Low',
-      explanation: 'Message is too brief to verify intent safely. Always verify sender identity independently.',
+      explanation: isShort
+        ? 'Message is too brief to verify intent safely. Always verify sender identity independently.'
+        : 'No overt scam phrases were matched in Demo Mode, but absence of keywords does not guarantee the sender is legitimate.',
     });
   }
+
+  const classification =
+    score >= 80 ? 'Critical' : score >= 55 ? 'High Risk' : 'Suspicious';
 
   let scamCategory = 'Suspicious Unverified Message';
   if (tacticScores.Authority >= 80) scamCategory = 'Digital Arrest / Authority Impersonation';
@@ -279,20 +258,8 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
         : `Minimal ${tactic.toLowerCase()} signal detected.`,
   }));
 
-  const languageHints = {
-    hi:
-      score >= 55
-        ? 'चेतावनी: इस संदेश में धोखाधड़ी के गंभीर संकेत हैं। किसी भी लिंक पर क्लिक न करें, OTP साझा न करें और पैसे न भेजें। तुरंत परिवार या 1930 हेल्पलाइन से बात करें।'
-        : 'सावधानी: किसी भी अनजान संदेश पर भरोसा करने से पहले आधिकारिक नंबर से स्वयं जांच करें।',
-    ta:
-      score >= 55
-        ? 'எச்சரிக்கை: இந்தச் செய்தியில் மோசடி அறிகுறிகள் உள்ளன. OTP பகிர வேண்டாம், பணம் அனுப்ப வேண்டாம். 1930 உதவி எண்ணை அழைக்கவும்.'
-        : 'கவனம்: தெரியாத நபரின் செய்தியை அதிகாரப்பூர்வ சேனல் மூலம் உறுதிப்படுத்தவும்.',
-    te:
-      score >= 55
-        ? 'హెచ్చరిక: ఈ సందేశంలో మోసం సంకేతాలు ఉన్నాయి. OTP లేదా డబ్బు పంపవద్దు. వెంటనే 1930 కు కాల్ చేయండి.'
-        : 'జాగ్రత్త: ఏదైనా అభ్యర్థనను అధికారిక నంబర్ ద్వారా నిర్ధారించుకోండి.',
-  };
+  const hintSet = LANGUAGE_HINTS[language];
+  const localizedExplanation = hintSet ? (score >= 55 ? hintSet.high : hintSet.low) : '';
 
   return {
     mode: 'demo',
@@ -305,7 +272,7 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     summary:
       score >= 55
         ? `This ${sourceType} exhibits high-risk social engineering indicators consistent with ${scamCategory}. Do not comply with payment, secrecy, or link-click instructions.`
-        : `No high-confidence fraud signature matched in Demo Mode, however KAVACH never marks unverified external messages as guaranteed safe without independent sender verification.`,
+        : 'No high-confidence fraud signature matched in Demo Mode, however KAVACH never marks unverified external messages as guaranteed safe without independent sender verification.',
     indicators,
     suspiciousPhrases: suspiciousPhrases.slice(0, 6),
     manipulationTactics,
@@ -330,7 +297,7 @@ function runHeuristicDemoAnalysis(text, sourceType = 'message', language = 'en')
     confidence: score >= 70 ? 'High' : 'Medium',
     limitations:
       'Running in Demo Mode (heuristic text analysis). Text analysis cannot inspect live sender telecom metadata or verify real-world identity on its own.',
-    localizedExplanation: language !== 'en' ? languageHints[language] || '' : '',
+    localizedExplanation,
   };
 }
 

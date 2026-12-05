@@ -12,6 +12,7 @@ import {
   CheckSquare,
   Square,
   ShieldCheck,
+  Volume2,
 } from 'lucide-react';
 import { useKavach } from '../context/KavachContext';
 import { SCAM_EXAMPLES } from '../data/demoData';
@@ -342,15 +343,33 @@ export const ScamScannerPage: React.FC = () => {
 
             <div className="kavach-card p-6 lg:col-span-2 flex flex-col justify-between space-y-4">
               <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
                   <h2 className="text-lg font-bold">AI Threat Explanation</h2>
-                  <button
-                    onClick={downloadEvidencePack}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-kavach-border text-xs font-semibold hover:border-[#55D6BE]/50 hover:text-[#55D6BE] transition"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    One-Click Evidence Pack
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if ('speechSynthesis' in window) {
+                          window.speechSynthesis.cancel();
+                          window.speechSynthesis.speak(
+                            new SpeechSynthesisUtterance(
+                              `${result.classification} alert. Risk score ${result.riskScore} out of 100. ${result.summary}`
+                            )
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-kavach-border text-xs font-semibold hover:border-[#E9B949]/50 hover:text-[#E9B949] transition"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      Read Aloud
+                    </button>
+                    <button
+                      onClick={downloadEvidencePack}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-kavach-border text-xs font-semibold hover:border-[#55D6BE]/50 hover:text-[#55D6BE] transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      One-Click Evidence Pack
+                    </button>
+                  </div>
                 </div>
                 <p className="text-sm text-kavach-text leading-relaxed">{result.summary}</p>
 
